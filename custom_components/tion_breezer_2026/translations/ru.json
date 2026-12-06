@@ -7,7 +7,7 @@
           "off": "Нагрев выключен",
           "idle": "Нагрев включён · ожидание",
           "setpoint_heating": "Нагрев до заданной температуры",
-          "frost_protection_likely": "Вероятно, защита от замерзания",
+          "frost_protection_likely": "Защита от замерзания",
           "heating_reason_unknown": "Нагрев (причина неизвестна)"
         }
       }

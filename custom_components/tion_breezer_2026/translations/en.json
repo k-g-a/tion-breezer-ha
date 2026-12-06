@@ -35,7 +35,7 @@
           "off": "Off",
           "idle": "Heating enabled · idle",
           "setpoint_heating": "Heating to setpoint",
-          "frost_protection_likely": "Likely frost protection",
+          "frost_protection_likely": "Frost protection",
           "heating_reason_unknown": "Heating (reason unknown)"
         }
       }

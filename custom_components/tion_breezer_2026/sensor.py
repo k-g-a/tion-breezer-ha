@@ -89,6 +89,7 @@ S4_SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
         key="heating_status",
         translation_key="heating_status",
         device_class=SensorDeviceClass.ENUM,
+        entity_category=EntityCategory.DIAGNOSTIC,
         options=["off", "idle", "setpoint_heating", "frost_protection_likely", "heating_reason_unknown"],
     ),
     SensorEntityDescription(
