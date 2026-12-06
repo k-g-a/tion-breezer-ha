@@ -6,10 +6,10 @@ import logging
 from bleak.backends.device import BLEDevice
 
 if __package__ == "":
-    from tion_btle.tion import TionException
+    from tion_btle.tion import TionCommandRejected, TionException
     from tion_btle.light_family import TionLiteFamily
 else:
-    from .tion import TionException
+    from .tion import TionCommandRejected, TionException
     from .light_family import TionLiteFamily
 
 _LOGGER = logging.getLogger(__name__)
@@ -155,6 +155,10 @@ class TionS4(TionLiteFamily):
         )
         return codes
 
+    @property
+    def _damper_fault_codes(self) -> set[str]:
+        return set(self.active_error_codes) & {"EC01", "EC02", "EC03"}
+
     def _validate_state_before_write(self, requested_changes: dict | None = None) -> None:
         """Leave command safety and error recovery to the breezer firmware.
 
@@ -238,20 +242,19 @@ class TionS4(TionLiteFamily):
         """Start or cancel the native, firmware-managed Turbo timer."""
         duration_seconds = int(duration_seconds)
         try:
+            await self._wait_for_valve_transition()
             await self.connect()
 
-            if duration_seconds > 0:
-                # Refresh regular state before starting Turbo. Device errors
-                # remain visible but do not create an integration-side command
-                # deadlock; the firmware decides whether Turbo is acceptable.
-                self._prepare_response()
-                await self._try_write(request=self.command_getStatus)
-                state = await self._get_data_from_breezer(self.STATE_RESPONSE_PARAMS)
-                self._decode_response(state)
-                self._validate_state_before_write()
-
+            # Turbo can override power or air source and restore it on cancel.
+            # Capture the current fault state before either command.
             self._prepare_response()
-            await self._send_request(self._encode_turbo_request(duration_seconds))
+            await self._try_write(request=self.command_getStatus)
+            state = await self._get_data_from_breezer(self.STATE_RESPONSE_PARAMS)
+            self._decode_response(state)
+            previous_faults = self._damper_fault_codes
+            request = self._encode_turbo_request(duration_seconds)
+            self._prepare_response()
+            await self._send_state_request(request, valve_transition=True)
             turbo = await self._get_data_from_breezer(self.TURBO_RESPONSE_PARAMS)
             self._decode_turbo_response(turbo, reject_error=True)
 
@@ -262,6 +265,9 @@ class TionS4(TionLiteFamily):
             await self._try_write(request=self.command_getStatus)
             state = await self._get_data_from_breezer(self.STATE_RESPONSE_PARAMS)
             self._decode_response(state)
+            self._verify_damper_transition(previous_faults)
+        except TionCommandRejected:
+            raise
         except Exception:
             await self.reset_connection()
             raise

@@ -114,6 +114,7 @@ class Tion:
         self._filter_remain: float = 0.0
         self._error_code: int = 0
         self._last_air_valve_transition_at: float | None = None
+        self._unconfirmed_valve_settings: dict[str, str] = {}
         self.__failed_connects: int = 0
         self.__notifications_enabled: bool = False
         self.__notification_client: BleakClientWithServiceCache | None = None
@@ -312,17 +313,15 @@ class Tion:
         :param new_settings: json with new state
         :return: None
         """
-        if new_settings is None:
-            new_settings = {}
+        new_settings = dict(new_settings or {})
+        if new_settings.get("fan_speed") == 0:
+            del new_settings["fan_speed"]
+            new_settings["state"] = "off"
 
         try:
-            if new_settings["fan_speed"] == 0:
-                del new_settings["fan_speed"]
-                new_settings["state"] = "off"
-        except KeyError:
-            pass
-
-        try:
+            # Every settings frame carries power and air source, even if the
+            # caller only changed a setting such as fan speed or temperature.
+            await self._wait_for_valve_transition()
             await self.connect()
             # A cached error mask must never permanently block writes. Always
             # confirm the current device state with a newly assembled response.
@@ -332,41 +331,45 @@ class Tion:
             self._decode_response(raw)
             current_settings = self.__generate_common_json()
             current_settings.update(self._generate_model_specific_json())
+            previous_faults = self._damper_fault_codes
+
+            self._validate_state_before_write(new_settings)
+            # Only a fresh read can confirm a previously attempted target.
+            # A request to reverse an unconfirmed command may match the
+            # report while the earlier command is still pending at the device.
+            self._unconfirmed_valve_settings = {
+                name: target
+                for name, target in self._unconfirmed_valve_settings.items()
+                if current_settings[name] != target
+            }
+            valve_settings = new_settings.keys() & {"state", "mode"}
+            valve_transition = bool(valve_settings) and (
+                bool(previous_faults)
+                or any(
+                    new_settings[name] != current_settings[name]
+                    or name in self._unconfirmed_valve_settings
+                    for name in valve_settings
+                )
+            )
+            if valve_settings and valve_settings == new_settings.keys() and not valve_transition:
+                await self._update_additional_state_safely()
+                return
 
             merged_settings = {**current_settings, **new_settings}
             merged_settings["_save_state"] = bool({"sound", "light"} & new_settings.keys())
-            self._validate_state_before_write(new_settings)
-
-            valve_changes = [
-                name
-                for name in ("state", "mode")
-                if name in new_settings and new_settings[name] != current_settings[name]
-            ]
-            if valve_changes and self._last_air_valve_transition_at is not None:
-                elapsed = monotonic() - self._last_air_valve_transition_at
-                delay = self.AIR_VALVE_TRANSITION_DELAY - elapsed
-                if delay > 0:
-                    _LOGGER.info(
-                        "Waiting %.1f seconds before changing Tion %s; the air valve is still settling",
-                        delay,
-                        " and ".join(valve_changes),
-                    )
-                    await asyncio.sleep(delay)
-
             encoded_request = self._encode_request(merged_settings)
             _LOGGER.debug("Will write %s", encoded_request)
             self._prepare_response()
-            await self._send_request(encoded_request)
-            if valve_changes:
-                # Start the settling window once the transition command has
-                # reached the breezer. Keep it even if the response later
-                # times out: the valve may still be moving.
-                self._last_air_valve_transition_at = monotonic()
+            if valve_transition:
+                self._unconfirmed_valve_settings = {name: new_settings[name] for name in valve_settings}
+            await self._send_state_request(encoded_request, valve_transition=valve_transition)
             raw = await self._get_data_from_breezer(self._expected_state_response_type())
             self._decode_response(raw)
             self._validate_state_before_write(new_settings)
             await self._update_additional_state_safely()
-            self._verify_applied_state(new_settings, valve_changes)
+            self._verify_applied_state(new_settings)
+            if valve_transition:
+                self._verify_damper_transition(previous_faults)
         except TionCommandRejected:
             # Communication succeeded and the response is useful state. Do
             # not discard the persistent session merely because firmware
@@ -391,7 +394,7 @@ class Tion:
             self._prepare_response()
             self.have_breezer_state = True
 
-    def _verify_applied_state(self, requested: dict, valve_changes: list[str]) -> None:
+    def _verify_applied_state(self, requested: dict) -> None:
         """Raise when firmware returned a stable state that contradicts a command."""
         actual = self.__generate_common_json()
         actual.update(self._generate_model_specific_json())
@@ -437,6 +440,36 @@ class Tion:
             f"Tion did not apply the command ({mismatch_text}){error_text}",
         )
 
+    @property
+    def _damper_fault_codes(self) -> set[str]:
+        """Return active protocol errors related to valve position."""
+        return set()
+
+    def _verify_damper_transition(self, previous_faults: set[str]) -> None:
+        new_faults = self._damper_fault_codes - previous_faults
+        if new_faults:
+            raise TionCommandRejected(
+                "set",
+                "Tion reported new valve errors after the command: " + ", ".join(sorted(new_faults)),
+            )
+
+    async def _wait_for_valve_transition(self) -> None:
+        delay = self._valve_transition_seconds_left
+        if delay > 0:
+            _LOGGER.info("Waiting %.1f seconds for the Tion air valve to settle before writing", delay)
+            await asyncio.sleep(delay)
+
+    async def _send_state_request(self, request: bytearray, *, valve_transition: bool) -> None:
+        if valve_transition:
+            # A failed BLE write or missing response can leave delivery uncertain.
+            self._last_air_valve_transition_at = monotonic()
+        try:
+            await self._send_request(request)
+        finally:
+            if valve_transition:
+                # A frame can finish after the first packet was attempted.
+                self._last_air_valve_transition_at = monotonic()
+
     async def set_boost(self, duration_seconds: int) -> None:
         """Set a firmware-managed boost duration when supported by the model."""
         raise TionException("set_boost", f"Native boost is not supported by {self.model}")
@@ -447,10 +480,14 @@ class Tion:
     @property
     def valve_transition_time_left(self) -> int:
         """Return seconds remaining in the shared physical-valve settling window."""
+        return math.ceil(self._valve_transition_seconds_left)
+
+    @property
+    def _valve_transition_seconds_left(self) -> float:
         if self._last_air_valve_transition_at is None:
-            return 0
+            return 0.0
         remaining = self.AIR_VALVE_TRANSITION_DELAY - (monotonic() - self._last_air_valve_transition_at)
-        return max(0, math.ceil(remaining))
+        return max(0.0, remaining)
 
     @final
     @property
