@@ -13,7 +13,6 @@ INPUT_SELECTS: tuple[SelectEntityDescription, ...] = (
             name="Air mode",
             icon="mdi:air-filter",
             entity_registry_enabled_default=True,
-            entity_category=EntityCategory.CONFIG,
         ),
 )
 
@@ -48,7 +47,9 @@ class TionInputSelect(SelectEntity, CoordinatorEntity):
         self._attr_unique_id = f"{instance.unique_id}-{description.key}"
         self._attr_icon = self.entity_description.icon
         self._attr_entity_registry_enabled_default = self.entity_description.entity_registry_enabled_default
-        self._attr_entity_category = self.entity_description.entity_category
+        # The Lite protocol does not send mode changes.
+        if instance.model == "Lite":
+            self._attr_entity_category = EntityCategory.CONFIG
 
         self._attr_options = self.coordinator.supported_air_sources
         self._attr_current_option = self.coordinator.data.get(self.entity_description.key)
