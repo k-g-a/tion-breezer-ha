@@ -46,3 +46,8 @@ jobs:
           docker run --rm --volume "$PWD:/repo:ro" --workdir /repo \
             --entrypoint python "ghcr.io/home-assistant/home-assistant:${{ matrix.core }}" \
             tests/check_climate_compatibility.py
+      - name: Check the Air mode selector against Home Assistant Core
+        run: |
+          docker run --rm --volume "$PWD:/repo:ro" --workdir /repo \
+            --entrypoint python "ghcr.io/home-assistant/home-assistant:${{ matrix.core }}" \
+            tests/check_select_compatibility.py
