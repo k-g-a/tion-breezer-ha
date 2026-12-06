@@ -58,6 +58,38 @@ def test_decode_exposes_critical_errors_and_warnings():
     assert breezer._generate_model_specific_json()["active_error_codes"] == ["EC01", "EC02", "WS02"]
 
 
+@pytest.mark.parametrize(
+    ("powered", "heater_enabled", "output", "mode", "inlet_temp", "expected"),
+    [
+        (False, True, 0, 0, -8, "off"),
+        (True, False, 0, 0, -8, "off"),
+        (True, True, 0, 0, -8, "idle"),
+        (True, True, 42, 0, -8, "setpoint_heating"),
+        (True, True, 42, 1, 19, "setpoint_heating"),
+        (True, False, 42, 0, -8, "frost_protection_likely"),
+        (True, False, 42, 0, 0, "heating_reason_unknown"),
+        (True, False, 42, 1, -8, "heating_reason_unknown"),
+        (True, False, 42, 255, -8, "heating_reason_unknown"),
+        (False, True, 42, 0, -8, "heating_reason_unknown"),
+    ],
+)
+def test_decode_classifies_heating_status(powered, heater_enabled, output, mode, inlet_temp, expected):
+    breezer = TionS4("dummy")
+    response = bytearray(31)
+    response[0] = powered | (not heater_enabled) << 4
+    response[2] = mode
+    response[3] = 22
+    response[5] = inlet_temp & 0xFF
+    response[30] = output
+
+    breezer._decode_response(response)
+
+    state = breezer._generate_model_specific_json()
+    assert state["heating_status"] == expected
+    assert state["heater_active"] == (output > 0)
+    assert state["heater_output"] == output
+
+
 def test_valve_transition_timer_reports_remaining_seconds(monkeypatch):
     breezer = TionS4("dummy")
     breezer._last_air_valve_transition_at = 100.0
@@ -585,6 +617,7 @@ def test_decode_exposes_all_regular_4s_state_fields():
         "airflow_total": 10,
         "max_fan_speed": 6,
         "heater_output": 55,
+        "heating_status": "setpoint_heating",
         "boost_active": False,
         "boost_time_left": 0,
         "boost_error_code": 0,

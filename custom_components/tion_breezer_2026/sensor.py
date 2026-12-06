@@ -86,6 +86,12 @@ S4_SENSOR_TYPES: tuple[SensorEntityDescription, ...] = (
         icon="mdi:radiator",
     ),
     SensorEntityDescription(
+        key="heating_status",
+        translation_key="heating_status",
+        device_class=SensorDeviceClass.ENUM,
+        options=["off", "idle", "setpoint_heating", "frost_protection_likely", "heating_reason_unknown"],
+    ),
+    SensorEntityDescription(
         key="airflow_total",
         name="Total airflow",
         native_unit_of_measurement=UnitOfVolume.CUBIC_METERS,
@@ -190,11 +196,14 @@ class TionSensor(SensorEntity, CoordinatorEntity):
             coordinator=instance,
         )
         self.entity_description = description
-        self._attr_name = f"{instance.name} {description.name}"
+        if description.translation_key:
+            self._attr_has_entity_name = True
+        else:
+            self._attr_name = f"{instance.name} {description.name}"
         self._attr_device_info = instance.device_info
         self._attr_unique_id = f"{instance.unique_id}-{description.key}"
 
-        _LOGGER.debug(f"Init of sensor {self.name} ({instance.unique_id})")
+        _LOGGER.debug("Init of sensor %s (%s)", description.key, instance.unique_id)
 
     @property
     def native_value(self):
