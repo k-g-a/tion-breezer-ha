@@ -181,8 +181,8 @@ async def test_power_and_air_source_transitions_share_valve_settling_delay(
     state[0] = int(current_power)
     state[2] = current_mode
     state[4] = 1
-    sleep = AsyncMock()
     clock = Mock(return_value=105.0)
+    sleep = AsyncMock(side_effect=lambda delay: setattr(clock, "return_value", clock() + delay))
     monkeypatch.setattr(tion_module.asyncio, "sleep", sleep)
     monkeypatch.setattr(tion_module, "monotonic", clock)
     monkeypatch.setattr(breezer, "connect", AsyncMock())
@@ -197,7 +197,126 @@ async def test_power_and_air_source_transitions_share_valve_settling_delay(
     await breezer.set(changes)
 
     assert sleep.await_args.args[0] == pytest.approx(10.0)
-    assert breezer._last_air_valve_transition_at == 105.0
+    assert breezer._last_air_valve_transition_at == 115.0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("changes", "power_applied"),
+    [({"state": "off"}, True), ({"state": "off"}, False), ({"state": "on"}, True), ({"fan_speed": 3}, True)],
+)
+async def test_followup_reads_and_merges_after_delayed_power_change(monkeypatch, changes, power_applied):
+    breezer = TionS4("dummy")
+    off = bytearray(31)
+    off[4] = 2
+    on = off.copy()
+    on[0] = 1
+    on[2] = 1
+    clock = Mock(return_value=100.0)
+    sleep = AsyncMock(side_effect=lambda delay: setattr(clock, "return_value", clock() + delay))
+    monkeypatch.setattr(tion_module, "monotonic", clock)
+    monkeypatch.setattr(tion_module.asyncio, "sleep", sleep)
+    monkeypatch.setattr(breezer, "connect", AsyncMock())
+    monkeypatch.setattr(breezer, "_try_write", AsyncMock())
+    send_request = AsyncMock()
+    monkeypatch.setattr(breezer, "_send_request", send_request)
+    requested_off = changes.get("state") == "off"
+    redundant = changes.get("state") == "on"
+    state_reads = iter([off, off, on if power_applied else off] + ([] if redundant else [off if requested_off else on]))
+
+    async def read_response(frame_type):
+        if frame_type == breezer.TURBO_RESPONSE_PARAMS:
+            return bytearray(4)
+        return next(state_reads) if clock() != 101.0 else off
+
+    monkeypatch.setattr(breezer, "_get_data_from_breezer", read_response)
+
+    await breezer.set({"state": "on"})
+    assert breezer.state == "off"
+    clock.return_value = 101.0
+    await breezer.set(changes)
+
+    sleep.assert_awaited_once_with(14.0)
+    if redundant:
+        send_request.assert_awaited_once()
+    else:
+        request = send_request.await_args.args[0]
+        assert request[15] & 1 == (0 if requested_off else 1)
+        assert request[17] == int(power_applied)
+        assert request[19] == changes.get("fan_speed", 2)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_during_write", [True, False])
+async def test_ambiguous_transition_keeps_guard(monkeypatch, fail_during_write):
+    breezer = TionS4("dummy")
+    off = bytearray(31)
+    off[4] = 2
+    clock = Mock(return_value=100.0)
+    sleep = AsyncMock(side_effect=lambda delay: setattr(clock, "return_value", clock() + delay))
+    monkeypatch.setattr(tion_module, "monotonic", clock)
+    monkeypatch.setattr(tion_module.asyncio, "sleep", sleep)
+    monkeypatch.setattr(breezer, "connect", AsyncMock())
+    monkeypatch.setattr(breezer, "reset_connection", AsyncMock())
+    monkeypatch.setattr(breezer, "_try_write", AsyncMock())
+    timeout = TimeoutError("BLE delivery unknown")
+    reads = [off]
+    if not fail_during_write:
+        reads.append(timeout)
+    reads.extend([off, off, bytearray(4)])
+    monkeypatch.setattr(breezer, "_get_data_from_breezer", AsyncMock(side_effect=reads))
+
+    async def send_request(request):
+        if request[15] & 1:
+            assert breezer._last_air_valve_transition_at == 100.0
+            if fail_during_write:
+                clock.return_value = 102.0
+                raise timeout
+
+    send = AsyncMock(side_effect=send_request)
+    monkeypatch.setattr(breezer, "_send_request", send)
+
+    with pytest.raises(TimeoutError):
+        await breezer.set({"state": "on"})
+
+    clock.return_value = 103.0
+    await breezer.set({"state": "off"})
+
+    sleep.assert_awaited_once_with(14.0 if fail_during_write else 12.0)
+    assert [write.args[0][15] & 1 for write in send.await_args_list] == [1, 0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("existing_fault", [False, True])
+async def test_matching_power_response_reports_only_new_damper_fault(monkeypatch, existing_fault):
+    breezer = TionS4("dummy")
+    before = bytearray(31)
+    before[4] = 2
+    before[0] = before[25] = int(existing_fault)
+    after = before.copy()
+    after[0] = after[25] = 1
+    monkeypatch.setattr(breezer, "connect", AsyncMock())
+    reset_connection = AsyncMock()
+    monkeypatch.setattr(breezer, "reset_connection", reset_connection)
+    monkeypatch.setattr(breezer, "_try_write", AsyncMock())
+    send_request = AsyncMock()
+    monkeypatch.setattr(breezer, "_send_request", send_request)
+    monkeypatch.setattr(
+        breezer, "_get_data_from_breezer", AsyncMock(side_effect=[before, after, bytearray(4)])
+    )
+
+    if existing_fault:
+        # An explicit power command can recover a valve fault even when the
+        # requested power bit already matches the reported bit.
+        await breezer.set({"state": "on"})
+    else:
+        with pytest.raises(TionCommandRejected, match="new valve errors.*EC01"):
+            await breezer.set({"state": "on"})
+
+    send_request.assert_awaited_once()
+    reset_connection.assert_not_awaited()
+    assert breezer.state == "on"
+    assert breezer.active_error_codes == ["EC01"]
 
 
 @pytest.mark.asyncio
@@ -393,16 +512,62 @@ async def test_native_boost_cancel_bypasses_state_error_guard(monkeypatch):
     monkeypatch.setattr(
         breezer,
         "_get_data_from_breezer",
-        AsyncMock(side_effect=[bytearray(4), state]),
+        AsyncMock(side_effect=[state, bytearray(4), state]),
     )
 
     await breezer.set_boost(0)
 
-    write_status.assert_awaited_once_with(request=breezer.command_getStatus)
+    assert write_status.await_args_list == [call(request=breezer.command_getStatus)] * 2
     request = send_request.await_args.args[0]
     assert int.from_bytes(request[15:17], byteorder="little") == 0
     assert breezer._boost_active is False
     assert breezer.active_error_codes == ["EC01", "EC11"]
+
+
+@pytest.mark.asyncio
+async def test_native_boost_start_and_cancel_share_power_transition_guard(monkeypatch):
+    breezer = TionS4("dummy")
+    off = bytearray(31)
+    off[4] = 2
+    on = off.copy()
+    on[0] = 1
+    on[4] = 6
+    clock = Mock(return_value=100.0)
+    sleep = AsyncMock(side_effect=lambda delay: setattr(clock, "return_value", clock() + delay))
+    monkeypatch.setattr(tion_module, "monotonic", clock)
+    monkeypatch.setattr(tion_module.asyncio, "sleep", sleep)
+    monkeypatch.setattr(breezer, "connect", AsyncMock())
+    monkeypatch.setattr(breezer, "_try_write", AsyncMock())
+    send_request = AsyncMock()
+    monkeypatch.setattr(breezer, "_send_request", send_request)
+    monkeypatch.setattr(
+        breezer,
+        "_get_data_from_breezer",
+        AsyncMock(side_effect=[
+            off, off, bytearray(4),                  # Power on, initially reported as off.
+            on, bytearray([1, 44, 1, 0]), on,        # Turbo start.
+            on, bytearray(4), on,                    # Turbo cancel.
+            on, off, bytearray(4),                   # Power off.
+        ]),
+    )
+
+    await breezer.set({"state": "on"})
+    clock.return_value = 101.0
+    await breezer.set_boost(300)
+    assert breezer._boost_time_left == 300
+    await breezer.set_boost(0)
+    assert breezer._boost_time_left == 0
+    await breezer.set({"state": "off"})
+
+    assert sleep.await_args_list == [call(14.0), call(15.0), call(15.0)]
+    requests = [write.args[0] for write in send_request.await_args_list]
+    assert [request[5:7] for request in requests] == [
+        bytes(breezer.SET_PARAMS),
+        bytes(breezer.TURBO_SET_PARAMS),
+        bytes(breezer.TURBO_SET_PARAMS),
+        bytes(breezer.SET_PARAMS),
+    ]
+    assert breezer.state == "off"
 
 
 @pytest.mark.asyncio

@@ -117,14 +117,14 @@ class TionClimateEntity(ClimateEntity, CoordinatorEntity):
     async def async_set_hvac_mode(self, hvac_mode: HVACMode):
         """Set hvac mode."""
         _LOGGER.info("Need to set mode to %s, current mode is %s", hvac_mode, self.hvac_mode)
-        if self.hvac_mode == hvac_mode:
-            # Do nothing if mode is same
-            _LOGGER.debug(f"{self.name} is asked for mode {hvac_mode}, but it is already in {self.hvac_mode}. Do "
-                          f"nothing.")
-            pass
-        elif hvac_mode == HVACMode.OFF:
+        # 4S can report the old mode while a valve transition is in progress.
+        if self.hvac_mode == hvac_mode and not self.coordinator.supports_native_boost:
+            self._handle_coordinator_update()
+            return
+        if hvac_mode == HVACMode.OFF:
             # Keep last mode while turning off. May be used while calling climate turn_on service
-            self._last_mode = self.hvac_mode
+            if self.hvac_mode != HVACMode.OFF:
+                self._last_mode = self.hvac_mode
             await self._async_set_state(is_on=False)
 
         elif hvac_mode == HVACMode.HEAT:
@@ -284,8 +284,8 @@ class TionClimateEntity(ClimateEntity, CoordinatorEntity):
         """
         _LOGGER.debug(f"Turning on from {self.hvac_mode} to {self._last_mode}")
         if self.hvac_mode != HVACMode.OFF:
-            # do nothing if we already working
-            pass
+            if self.coordinator.supports_native_boost:
+                await self._async_set_state(is_on=True)
         elif self._last_mode is None:
             await self.async_set_hvac_mode(HVACMode.HEAT)
         else:

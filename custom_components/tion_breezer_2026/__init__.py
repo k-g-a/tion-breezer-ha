@@ -229,12 +229,6 @@ class TionInstance(DataUpdateCoordinator):
         return int(minutes) * 60
 
     async def set(self, **kwargs):
-        cancel_native_boost = (
-            self.supports_native_boost
-            and bool(self.data.get("boost_active"))
-            and ("fan_speed" in kwargs or kwargs.get("is_on") is False)
-        )
-
         if "fan_speed" in kwargs:
             kwargs["fan_speed"] = int(kwargs["fan_speed"])
 
@@ -248,7 +242,11 @@ class TionInstance(DataUpdateCoordinator):
         _LOGGER.info("Need to set: " + args)
         try:
             async with self._operation_lock:
-                if cancel_native_boost:
+                if (
+                    self.supports_native_boost
+                    and bool(self.data.get("boost_active"))
+                    and ("fan_speed" in kwargs or kwargs.get("state") == "off")
+                ):
                     await self.__tion.set_boost(0)
                 await self.__tion.set(kwargs)
                 response = await self.__tion.get(skip_update=True)
@@ -279,13 +277,12 @@ class TionInstance(DataUpdateCoordinator):
         if not self.supports_native_boost:
             raise UpdateFailed(f"Native Boost is not supported by Tion {self.model}")
 
-        if bool(self.data.get("boost_active")) == enabled:
-            return
-
         duration = self.boost_duration_seconds if enabled else 0
         _LOGGER.info("Need to set native Boost: enabled=%s duration=%s seconds", enabled, duration)
         try:
             async with self._operation_lock:
+                if bool(self.data.get("boost_active")) == enabled:
+                    return
                 await self.__tion.set_boost(duration)
                 response = await self.__tion.get(skip_update=True)
             self._record_success()
@@ -293,6 +290,15 @@ class TionInstance(DataUpdateCoordinator):
             self._schedule_boost_expiry_refresh(normalized)
             self._schedule_valve_timer_refresh(normalized)
             self.async_set_updated_data(normalized)
+        except TionCommandRejected as e:
+            response = await self.__tion.get(skip_update=True)
+            self._record_success()
+            normalized = self._normalize_response(response)
+            self._schedule_boost_expiry_refresh(normalized)
+            self._schedule_valve_timer_refresh(normalized)
+            self.async_set_updated_data(normalized)
+            _LOGGER.warning("Tion rejected Boost command: %s", e)
+            raise UpdateFailed(f"Tion rejected Boost command: {e}") from e
         except Exception as e:
             delay = self._record_failure()
             _LOGGER.warning("Tion Boost command failed: %s; delaying the next poll by %s seconds", e, delay)
