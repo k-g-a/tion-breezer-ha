@@ -54,6 +54,22 @@ Device EC/WS errors remain visible. Commands are sent to the device even during 
 
 Tion 4S Boost uses the breezer's native Turbo timer rather than a simulated maximum-speed preset. The device reports whether Turbo is active and how many seconds remain, restores its previous operating state when the timer expires, and continues the countdown without a Bluetooth connection. The duration defaults to five minutes and can be changed in the integration options. Fan and climate entities show the same device-reported Boost state; Away and Sleep remain Home Assistant-managed convenience presets.
 
+## Air source on dashboards
+
+On the 4S, tap the **Recirculation** switch icon in the generated room view. On selects recirculation. Off selects outdoor air. The switch changes the air source independently of the power control. The existing **Air mode** select remains available on the device page and in automations.
+
+The 3S keeps **Air mode** as a select because it also supports mixed air. To show the choices directly below a tile, or place the control next to the thermostat in an editable Climate section, add a Tile card for the Air mode entity with the **Select options** feature. For example, on Home Assistant 2026.11:
+
+```yaml
+type: tile
+entity: select.bedroom_breezer_air_mode
+features:
+  - type: select-options
+    style: buttons
+```
+
+Use your own entity ID. Older frontends can show the options as a dropdown by omitting `style`. On a 4S you can also add a tile for the Recirculation switch. Home Assistant chooses the entities in its generated Climate section. [Tile features](https://www.home-assistant.io/dashboards/features/#select-options)
+
 ## Debug logging
 
 ```yaml

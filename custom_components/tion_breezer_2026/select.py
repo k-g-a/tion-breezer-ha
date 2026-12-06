@@ -47,8 +47,8 @@ class TionInputSelect(SelectEntity, CoordinatorEntity):
         self._attr_unique_id = f"{instance.unique_id}-{description.key}"
         self._attr_icon = self.entity_description.icon
         self._attr_entity_registry_enabled_default = self.entity_description.entity_registry_enabled_default
-        # The Lite protocol does not send mode changes.
-        if instance.model == "Lite":
+        # The 4S uses a dashboard switch. The Lite protocol does not send mode changes.
+        if instance.model != "S3":
             self._attr_entity_category = EntityCategory.CONFIG
 
         self._attr_options = self.coordinator.supported_air_sources
