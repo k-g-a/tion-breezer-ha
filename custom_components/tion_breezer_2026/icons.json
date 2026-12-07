@@ -1,0 +1,16 @@
+{
+  "entity": {
+    "sensor": {
+      "heating_status": {
+        "default": "mdi:radiator",
+        "state": {
+          "off": "mdi:radiator-off",
+          "idle": "mdi:radiator-disabled",
+          "setpoint_heating": "mdi:fire",
+          "frost_protection_likely": "mdi:snowflake-alert",
+          "heating_reason_unknown": "mdi:help-circle-outline"
+        }
+      }
+    }
+  }
+}

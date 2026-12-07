@@ -140,11 +140,27 @@ class TionS4(TionLiteFamily):
             "airflow_total": self._airflow_total,
             "max_fan_speed": self._max_fan_speed,
             "heater_output": self._heater_output,
+            "heating_status": self._get_heating_status(),
             "boost_active": self._boost_active,
             "boost_time_left": self._boost_time_left,
             "boost_error_code": self._boost_error_code,
             "boost_status_available": self._boost_status_available,
         }
+
+    def _get_heating_status(self) -> str:
+        """Infer the heating status from the latest 4S state response."""
+        if not self._actual_heating:
+            return "idle" if self._state and self._heater else "off"
+
+        if self._state:
+            if self._heater:
+                return "setpoint_heating"
+            # Firmware does not report why the heater is drawing power. Use
+            # the raw valve mode because the decoded mode defaults to outside.
+            if self._mode == self._encode_mode("outside") and self._in_temp < 0:
+                return "frost_protection_likely"
+
+        return "heating_reason_unknown"
 
     @property
     def active_error_codes(self) -> list[str]:
