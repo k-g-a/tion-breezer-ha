@@ -18,6 +18,10 @@ class TionBreezerHeatingStatus extends HTMLElement {
         color: var(--primary-text-color);
         font-size: var(--ha-font-size-s, 0.875rem);
       }
+      :host([dial-line]) span {
+        color: var(--secondary-text-color);
+        white-space: normal;
+      }
     `;
     this.label = document.createElement("span");
     this.label.setAttribute("role", "status");
@@ -89,6 +93,9 @@ class TionBreezerMoreInfoClimate extends HTMLElement {
       this.reason.setConfig({ entity: this.sensorId });
     }
     this.reason.hass = this.sensorId ? this.controls.hass : undefined;
+    if (this.isConnected) {
+      void this.placeHeatingReason();
+    }
   }
 
   set entry(entry) {
@@ -113,8 +120,30 @@ class TionBreezerMoreInfoClimate extends HTMLElement {
     await climate.updateComplete;
 
     const dial = climate.shadowRoot?.querySelector("ha-state-control-climate-temperature");
-    if (this.isConnected && dial?.isConnected) {
-      (dial.closest(".controls") ?? dial).after(this.reason);
+    if (!this.isConnected || !dial?.isConnected) {
+      return;
+    }
+    await customElements.whenDefined("ha-state-control-climate-temperature");
+    await dial.updateComplete;
+    if (!this.isConnected || !dial.isConnected) {
+      return;
+    }
+
+    // Keep Home Assistant's secondary temperature whenever it is enabled.
+    const secondary = dial.showSecondary === false
+      ? dial.shadowRoot?.querySelector(".info > .label.secondary")
+      : null;
+    if (secondary && (secondary === this.reason.parentElement || !secondary.hasChildNodes())) {
+      this.reason.setAttribute("dial-line", "");
+      if (secondary !== this.reason.parentElement) {
+        secondary.append(this.reason);
+      }
+    } else {
+      this.reason.removeAttribute("dial-line");
+      const controls = dial.closest(".controls") ?? dial;
+      if (controls.nextElementSibling !== this.reason) {
+        controls.after(this.reason);
+      }
     }
   }
 }

@@ -18,16 +18,18 @@ Download the raw [tion-breezer-heating-status.js](tion-breezer-heating-status.js
 
 Check for `configuration.yaml` in the parent of `www` to confirm the location. Home Assistant serves the file at `/local/tion-breezer-heating-status.js` for every layout above. If you created `www`, restart Home Assistant so it can serve that directory. [Find the configuration directory](https://www.home-assistant.io/docs/configuration/#to-find-the-configuration-directory) · [App mount paths](https://contributors.home-assistant.io/apps/reference/configuration/) · [Serving frontend files](https://contributors.home-assistant.io/frontend/custom-ui/resources/#serve-the-file)
 
+If the module is already installed, replace the JavaScript file in `www` and change its URL from `?v=2` to `?v=3` wherever you registered it. Restart Home Assistant after changing `frontend.extra_module_url`, then reload the browser or Companion app. Keep the existing climate and sensor IDs.
+
 ## More info dialog from a room or device view
 
-Use this configuration if you open the dial by tapping a climate entity. It places the heating reason below the dial and above the Mode, Preset, and Fan mode menus in the More info dialog.
+Use this configuration if you open the dial by tapping a climate entity. The heating reason appears inside the More info dial, directly below the target temperature. The current temperature stays at the top of the dialog. If the dial has no empty secondary line, the heating reason appears below the dial.
 
 1. Add the module and the climate customization to `configuration.yaml`. Use the climate and **Heating status** sensor IDs for the same 4S. Merge these entries into existing `frontend` and `homeassistant` sections.
 
    ```yaml
    frontend:
      extra_module_url:
-       - /local/tion-breezer-heating-status.js?v=2
+       - /local/tion-breezer-heating-status.js?v=3
 
    homeassistant:
      customize:
@@ -40,7 +42,7 @@ Use this configuration if you open the dial by tapping a climate entity. It plac
 
 ## Thermostat card on an editable dashboard
 
-If you loaded the module with `frontend.extra_module_url`, add the feature below to your Thermostat card. For dashboard-only use, add `/local/tion-breezer-heating-status.js?v=2` as a **JavaScript module** under **Settings → Dashboards → Resources**. If you already manage Lovelace resources in YAML, add that URL to your existing list with `type: module`. Reload the dashboard after registering the module. [Home Assistant resource setup](https://contributors.home-assistant.io/frontend/custom-ui/resources/)
+If you loaded the module with `frontend.extra_module_url`, add the feature below to your Thermostat card. For dashboard-only use, add `/local/tion-breezer-heating-status.js?v=3` as a **JavaScript module** under **Settings → Dashboards → Resources**. If you already manage Lovelace resources in YAML, add that URL to your existing list with `type: module`. Reload the dashboard after registering the module. [Home Assistant resource setup](https://contributors.home-assistant.io/frontend/custom-ui/resources/)
 
 ```yaml
 type: thermostat

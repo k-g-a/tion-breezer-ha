@@ -52,7 +52,7 @@ In addition to power, fan, climate, and air-source controls, Tion 4S devices exp
 
 The read-only **Heating status** sensor is available in the device diagnostics. It shows **Heating enabled · idle** when the breezer is running with regular heating enabled and heater output is zero. It shows **Heating to setpoint** when regular heating is enabled and producing heat. **Frost protection** means the running breezer is heating subzero outdoor air with regular heating disabled. Tion documents a frost-protection target of 0 °C, independent of the saved heating setpoint. The sensor infers the reason from the readings and displays **Heating (reason unknown)** when the readings are inconclusive. [Tion FAQ](https://tion.ru/help/faqs/)
 
-To show the heating reason below the dial in the More info dialog or a Thermostat card, load the optional [frontend module](docs/dashboard/heating-status.md).
+To show the heating reason in the More info dial or below a Thermostat card's dial, load the optional [frontend module](docs/dashboard/heating-status.md).
 
 Device EC/WS errors remain visible. Commands are sent to the device even during an active fault; the firmware decides whether to accept them. A rejected state change is reported as an error rather than silent success. Reset Errors cannot clear a fault whose physical condition remains active. Power and air-source transitions share a 15-second valve-settling window.
 
