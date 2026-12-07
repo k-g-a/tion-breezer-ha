@@ -18,8 +18,6 @@
 
 Проверьте, что `configuration.yaml` находится в родительском каталоге `www`. Во всех случаях Home Assistant отдаёт файл по адресу `/local/tion-breezer-heating-status.js`. Если папку `www` только что создали, перезапустите Home Assistant. [Поиск каталога конфигурации](https://www.home-assistant.io/docs/configuration/#to-find-the-configuration-directory) · [Точки монтирования приложений](https://contributors.home-assistant.io/apps/reference/configuration/) · [Раздача файлов интерфейса](https://contributors.home-assistant.io/frontend/custom-ui/resources/#serve-the-file)
 
-Если модуль уже установлен, замените файл JavaScript в папке `www` и поменяйте `?v=2` на `?v=3` везде, где зарегистрирован его URL. После изменения `frontend.extra_module_url` перезапустите Home Assistant, затем обновите страницу в браузере или приложении. Используйте прежние идентификаторы сущностей климата и датчика.
-
 ## Диалог «Подробнее» в комнате или на странице устройства
 
 Этот вариант подходит, если вы открываете шкалу температуры нажатием на сущность климата. Причина нагрева появляется внутри шкалы, сразу под заданной температурой. Текущая температура отображается вверху диалога. Если внутри шкалы нет свободной второй строки, причина нагрева отображается под шкалой.
@@ -29,7 +27,7 @@
    ```yaml
    frontend:
      extra_module_url:
-       - /local/tion-breezer-heating-status.js?v=3
+       - /local/tion-breezer-heating-status.js
 
    homeassistant:
      customize:
@@ -42,7 +40,7 @@
 
 ## Карточка «Термостат» на редактируемой панели
 
-Если модуль уже загружается через `frontend.extra_module_url`, добавьте элемент из примера ниже в настройки карточки. Если модуль нужен только на панели, добавьте `/local/tion-breezer-heating-status.js?v=3` как **модуль JavaScript** в разделе **Настройки → Панели → Ресурсы**. Если ресурсы Lovelace уже задаются в YAML, добавьте этот URL с `type: module` в существующий список. После регистрации модуля обновите панель. [Настройка ресурсов Home Assistant](https://contributors.home-assistant.io/frontend/custom-ui/resources/)
+Если модуль уже загружается через `frontend.extra_module_url`, добавьте элемент из примера ниже в настройки карточки. Если модуль нужен только на панели, добавьте `/local/tion-breezer-heating-status.js` как **модуль JavaScript** в разделе **Настройки → Панели → Ресурсы**. Если ресурсы Lovelace уже задаются в YAML, добавьте этот URL с `type: module` в существующий список. После регистрации модуля обновите панель. [Настройка ресурсов Home Assistant](https://contributors.home-assistant.io/frontend/custom-ui/resources/)
 
 ```yaml
 type: thermostat
