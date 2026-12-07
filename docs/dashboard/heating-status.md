@@ -1,5 +1,7 @@
 # Heating status in the climate controller
 
+[Русский](heating-status.ru.md)
+
 The optional module displays **Frost protection**, **Heating to setpoint**, or **Heating (reason unknown)** while the heater is active. It uses the device's diagnostic sensor for both the entity dialog and the dashboard card.
 
 ## Copy the module
