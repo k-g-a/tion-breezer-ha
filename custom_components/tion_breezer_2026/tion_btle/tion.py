@@ -538,7 +538,8 @@ class Tion:
             if is_current:
                 self.have_breezer_state = False
                 self._invalidate_notifications(client)
-                self._btle = None
+                # Keep the client until _disconnect() closes its transport.
+                # BlueZ can lose the link while its D-Bus connection stays open.
                 self._active_ble_device = None
 
         if isinstance(device, BLEDevice):

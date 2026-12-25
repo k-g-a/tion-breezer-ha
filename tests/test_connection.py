@@ -5,6 +5,7 @@ from bleak.backends.device import BLEDevice
 import pytest
 
 import tion_btle.tion as tion_module
+from tion_btle.lite import TionLite
 from tion_btle.s4 import TionS4
 from tion_btle.tion import TionDelegation
 
@@ -25,7 +26,7 @@ async def test_connect_uses_retry_connector_and_latest_ble_device(monkeypatch):
     latest_device = BLEDevice("AA:BB:CC:DD:EE:FF", "Tion", {"source": "new"})
     breezer = TionS4(initial_device)
     breezer.set_ble_device_callback(lambda: latest_device)
-    client = Mock(is_connected=True)
+    client = AsyncMock(is_connected=True)
     establish_connection = AsyncMock(return_value=client)
     monkeypatch.setattr(tion_module, "establish_connection", establish_connection)
 
@@ -40,8 +41,45 @@ async def test_connect_uses_retry_connector_and_latest_ble_device(monkeypatch):
     callback(Mock())
     assert breezer._btle is client
 
+    client.is_connected = False
     callback(client)
-    assert breezer._btle is None
+    assert breezer.connection_status == "disc"
+    await breezer.reset_connection()
+    client.disconnect.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model", [TionLite, TionS4])
+async def test_link_loss_closes_transport_before_reconnecting(monkeypatch, model):
+    breezer = model(BLEDevice("AA:BB:CC:DD:EE:FF", "Tion", {}))
+    first = AsyncMock(is_connected=True)
+    second = AsyncMock(is_connected=True)
+
+    async def reconnect(*args, **kwargs):
+        first.disconnect.assert_awaited_once()
+        return second
+
+    establish = AsyncMock(return_value=first)
+    monkeypatch.setattr(tion_module, "establish_connection", establish)
+    await breezer.connect()
+    lost = establish.await_args.kwargs["disconnected_callback"]
+    first.is_connected = False
+    lost(first)
+    assert breezer.connection_status == "disc"
+
+    establish.side_effect = reconnect
+    await breezer.connect()
+    first.stop_notify.assert_not_awaited()
+    second.start_notify.assert_awaited_once()
+
+    # A late callback from the previous session must leave the new one intact.
+    lost(first)
+    await breezer.connect()
+    assert establish.await_count == 2
+    second.start_notify.assert_awaited_once()
+    await breezer.disconnect()
+    first.disconnect.assert_awaited_once()
+    second.disconnect.assert_awaited_once()
 
 
 @pytest.mark.asyncio
