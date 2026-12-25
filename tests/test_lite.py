@@ -1,7 +1,46 @@
+import binascii
+from itertools import product
 from random import randrange
+
 import pytest
 
 from tion_btle.light_family import TionLiteFamily
+
+
+def lite_packets(identical=False):
+    """Build a synthetic Lite response and split it into BLE notifications."""
+    frame = bytearray(range(71))
+    frame[:6] = bytes.fromhex("49003a003112")
+    if identical:
+        frame[38:57] = frame[19:38]
+    frame.extend(binascii.crc_hqx(frame, 0xFFFF).to_bytes(2, "big"))
+    # split_command consumes the leading packet marker.
+    packets = TionLiteFamily(mac="").split_command(bytearray([0]) + frame)
+    return packets, frame[14:-2]
+
+
+def collect_lite(stream):
+    lite = TionLiteFamily(mac="")
+    return [bytes(lite._data) for packet in stream if lite._collect_message(packet)]
+
+
+@pytest.mark.parametrize("identical", [False, True])
+@pytest.mark.parametrize("counts", list(product((1, 2), repeat=4)))
+def test_collect_lite_repeated_fragments(identical, counts):
+    parts, expected = lite_packets(identical)
+    stream = [packet for packet, count in zip(parts, counts) for _ in range(count)]
+
+    assert collect_lite(stream) == [expected]
+
+
+def test_collect_lite_rejects_ambiguous_or_corrupt_fragments():
+    parts, _ = lite_packets()
+    first, middle, other, last = parts
+
+    assert not collect_lite([first, middle, middle, last])
+    bad = last.copy()
+    bad[-1] ^= 1
+    assert not collect_lite([first, middle, middle, other, other, bad])
 
 
 def generator(_len: int) -> bytearray:

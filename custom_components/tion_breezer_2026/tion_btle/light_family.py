@@ -39,6 +39,8 @@ class TionLiteFamily(Tion):
         self._have_full_package: bool = False
         self._got_new_sequence: bool = False
         self._first_fragment: bytearray = bytearray()
+        self._distinct_frame = bytearray()
+        self._last_middle = b""
         self.have_breezer_state: bool = False
 
         # states
@@ -76,6 +78,8 @@ class TionLiteFamily(Tion):
         self._have_full_package = False
         self._got_new_sequence = False
         self._first_fragment = bytearray()
+        self._distinct_frame = bytearray()
+        self._last_middle = b""
 
     @final
     def _response_frame_type(self) -> bytes | None:
@@ -104,6 +108,7 @@ class TionLiteFamily(Tion):
             self._reset_message_assembly()
             self._data = package
             self._first_fragment = bytearray(package)
+            self._distinct_frame = bytearray(package)
             self._got_new_sequence = True
             return False
 
@@ -118,6 +123,13 @@ class TionLiteFamily(Tion):
                 _LOGGER.warning("Ignoring middle packet without a matching first packet")
                 return False
             expected_size = int.from_bytes(self._data[1:3], byteorder="little") + 1
+            # A four-part Lite response can arrive as A A B B C C D D.
+            # Preserve an alternative without adjacent duplicates. Identical
+            # payloads can also be legitimate, so prefer the original frame.
+            if package != self._last_middle:
+                self._last_middle = bytes(package)
+                if len(self._distinct_frame) + len(package) - 1 < expected_size:
+                    self._distinct_frame.extend(package[1:])
             candidate_size = len(self._data) + len(package) - 1
             if candidate_size >= expected_size:
                 # A middle packet cannot complete or exceed a frame. BlueZ
@@ -140,6 +152,14 @@ class TionLiteFamily(Tion):
             self._data.extend(package[1:])
             self._got_new_sequence = False
             self._have_full_package = True
+            alternative = self._distinct_frame + package[1:]
+            if alternative != self._data and len(alternative) >= 17:
+                expected_size = int.from_bytes(alternative[1:3], "little") + 1
+                if len(alternative) == expected_size and (
+                    len(self._data) != expected_size or binascii.crc_hqx(self._data[1:], 0xFFFF) != 0
+                ):
+                    # The same length, magic and CRC checks below still apply.
+                    self._data = alternative
         else:
             _LOGGER.warning("Ignoring notification with unknown packet id %s", hex(packet_id))
             return False
