@@ -6,6 +6,20 @@ The pairing recovery and Linux diagnostics below are adapted from **Igor Tkachen
 
 **Four Tion 4S breezers are working stably in the maintainer's installation in 2026. Only manual pairing with `bluetoothctl` worked for those units.** Existing working bonds survive an integration-domain migration.
 
+## Pair through Home Assistant on Linux
+
+If Home Assistant reports `AuthenticationFailed` and BlueZ logs `No agent available`, start a temporary agent on the Linux host with the local Bluetooth adapter.
+
+```sh
+bluetoothctl --agent DisplayYesNo
+```
+
+1. Wait for `Agent registered` and leave the terminal open.
+2. In Home Assistant, select **Need device pairing?**, put the breezer in pairing mode and submit the form.
+3. Confirm only prompts for your breezer. Enter `quit` in the terminal when done.
+
+If the breezer is already paired with this adapter, clear **Need device pairing?**. You can skip the terminal steps.
+
 ## Setup fails or readings stop after pairing
 
 Disconnect the phone app, remote, other integrations and BLE monitors. If the first pairing attempt gives an error, put the breezer back into pairing mode, clear **Need pair** in the integration and retry. If readings stop shortly after setup, inspect the bond on the Linux host that owns the local adapter. On HAOS use the [host console or SSH on port 22222](https://contributors.home-assistant.io/os/operating-system/debugging/). The Terminal & SSH app runs in a container. These paths apply to a local BlueZ adapter.
