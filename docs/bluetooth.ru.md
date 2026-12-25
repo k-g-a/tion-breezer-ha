@@ -10,13 +10,17 @@
 
 Если Home Assistant сообщает об ошибке `AuthenticationFailed`, а в журнале BlueZ есть `No agent available`, запустите временный агент на Linux-хосте с локальным Bluetooth-адаптером.
 
+**HAOS.** Откройте [оболочку хоста через локальную консоль или SSH на порту 22222](https://contributors.home-assistant.io/os/operating-system/debugging/). Приложение Terminal & SSH работает в отдельном контейнере.
+
 ```sh
 bluetoothctl --agent DisplayYesNo
 ```
 
 1. Дождитесь сообщения `Agent registered` и оставьте терминал открытым.
 2. В Home Assistant установите флажок **Need device pairing?**, переведите бризер в режим сопряжения и подтвердите добавление.
-3. Подтверждайте только запросы своего бризера. По завершении введите в терминале `quit`.
+3. Подтверждайте только запросы своего бризера.
+4. Если BlueZ по-прежнему сообщает `No agent available`, введите `default-agent` в том же сеансе `bluetoothctl`, снова включите режим сопряжения на бризере и повторите попытку в Home Assistant.
+5. По завершении введите в терминале `quit`.
 
 Если бризер уже сопряжён с этим адаптером, снимите флажок **Need device pairing?**. Терминал не понадобится.
 
