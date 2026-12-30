@@ -29,7 +29,7 @@ The BLE reliability changes include:
 - fresh `BLEDevice` data from Home Assistant for reconnects and Bluetooth proxies;
 - cleanup after failed or unexpected connections;
 - protected connection bookkeeping;
-- a five-second upper bound while waiting for protocol data;
+- immediate processing of BLE notifications with a five-second inactivity timeout;
 - serialized polling and commands per breezer;
 - removal of nested connect/disconnect calls in climate commands;
 - reconnect backoff capped at one minute;

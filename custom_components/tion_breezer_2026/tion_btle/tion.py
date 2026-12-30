@@ -6,7 +6,7 @@ import inspect
 import logging
 import math
 from asyncio import Semaphore
-from typing import Callable, List, final
+from typing import Callable, final
 from time import localtime, monotonic, strftime
 
 from bleak import exc
@@ -52,23 +52,25 @@ def retry(retries: int = 2, delay: int = 0):
 
 class TionDelegation:
     def __init__(self):
-        self._data: List[bytearray] = []
+        self._data: asyncio.Queue[bytearray] = asyncio.Queue()
 
     def handleNotification(self, handle: object, data: bytearray):
         # Do not retain a backend-owned mutable buffer. Some Bleak backends
         # reuse notification storage after the callback returns.
         packet = bytearray(data)
-        self._data.append(packet)
+        self._data.put_nowait(packet)
         _LOGGER.debug(f"Got data in {handle} response {bytes(packet).hex()}")
-        _LOGGER.debug(f"{self._data=}")
+
+    async def next_packet(self) -> bytearray:
+        return await self._data.get()
 
     @property
     def data(self) -> bytearray:
-        return self._data.pop(0)
+        return self._data.get_nowait()
 
     @property
     def haveNewData(self) -> bool:
-        return len(self._data) > 0
+        return not self._data.empty()
 
 
 class TionException(Exception):
@@ -949,42 +951,30 @@ class Tion:
 
         _LOGGER.debug("Collecting data")
 
-        i = 0
+        while True:
+            try:
+                # The timeout measures silence between notifications, not total frame time.
+                async with asyncio.timeout(5):
+                    packet = await self._delegation.next_packet()
+            except TimeoutError as err:
+                raise TionException("_get_data_from_breezer", "Could not get breezer state") from err
 
-        while i < 10:
-            if self._delegation.haveNewData:
-                byte_response = self._delegation.data
-                if self._collect_message(byte_response):
-                    actual_frame_type = self._response_frame_type()
-                    if (
-                        expected_frame_type is not None
-                        and actual_frame_type != bytes(expected_frame_type)
-                    ):
-                        _LOGGER.warning(
-                            "Ignoring unexpected Tion response frame type %s while waiting for %s",
-                            actual_frame_type.hex() if actual_frame_type is not None else None,
-                            bytes(expected_frame_type).hex(),
-                        )
-                        self._reset_message_assembly()
-                        i = 0
-                        continue
-                    self.have_breezer_state = True
-                    break
-                i = 0
-            else:
-                await asyncio.sleep(0.5)
-            i += 1
-        else:
-            _LOGGER.debug("Waiting too long for data")
+            if not self._collect_message(packet):
+                continue
+            actual_frame_type = self._response_frame_type()
+            if expected_frame_type is not None and actual_frame_type != bytes(expected_frame_type):
+                _LOGGER.warning(
+                    "Ignoring unexpected Tion response frame type %s while waiting for %s",
+                    actual_frame_type.hex() if actual_frame_type is not None else None,
+                    bytes(expected_frame_type).hex(),
+                )
+                self._reset_message_assembly()
+                continue
 
-        if self.have_breezer_state:
+            self.have_breezer_state = True
             result = bytearray(self._data)
             self._reset_message_assembly()
-
-        else:
-            raise TionException("_get_data_from_breezer", "Could not get breezer state")
-
-        return result
+            return result
 
     @final
     def update_btle_device(self, new_device: str | BLEDevice):

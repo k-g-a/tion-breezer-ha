@@ -1,16 +1,23 @@
+import asyncio
 import binascii
 from itertools import product
 from random import randrange
+from unittest.mock import AsyncMock
 
 import pytest
+from bleak.backends.device import BLEDevice
 
+import tion_btle.tion as tion_module
+from tion_btle.lite import TionLite
 from tion_btle.light_family import TionLiteFamily
 
 
-def lite_packets(identical=False):
+def lite_packets(identical=False, *, state=None):
     """Build a synthetic Lite response and split it into BLE notifications."""
     frame = bytearray(range(71))
     frame[:6] = bytes.fromhex("49003a003112")
+    if state is not None:
+        frame[14:] = state
     if identical:
         frame[38:57] = frame[19:38]
     frame.extend(binascii.crc_hqx(frame, 0xFFFF).to_bytes(2, "big"))
@@ -41,6 +48,76 @@ def test_collect_lite_rejects_ambiguous_or_corrupt_fragments():
     bad = last.copy()
     bad[-1] ^= 1
     assert not collect_lite([first, middle, middle, other, other, bad])
+
+
+def send_lite_state(client, powered, inlet=3):
+    notify = client.start_notify.await_args.args[1]
+    state = bytearray(57)
+    state[:6] = bytes([0xc0 | powered, 0, 2, 20, 2, inlet])
+    packets, _ = lite_packets(state=state)
+    for index, packet in enumerate(packets, start=1):
+        asyncio.get_running_loop().call_later(index * 0.005, notify, 1, packet)
+
+
+@pytest.mark.asyncio
+async def test_lite_power_off_processes_notifications_without_polling_delay(monkeypatch):
+    breezer = TionLite(BLEDevice("AA:BB:CC:DD:EE:FF", "Tion", {}))
+    client = AsyncMock(is_connected=True)
+    monkeypatch.setattr(tion_module, "establish_connection", AsyncMock(return_value=client))
+
+    async def write(uuid, packet, response):
+        if packet[0] == 0x80:  # Read before writing.
+            send_lite_state(client, True)
+        elif packet[0] == 0xc0:  # Last fragment of the settings frame.
+            send_lite_state(client, False, inlet=7)
+
+    client.write_gatt_char.side_effect = write
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    await breezer.set({"state": "off"})
+    elapsed = loop.time() - start
+
+    packets = [call.args[1] for call in client.write_gatt_char.await_args_list]
+    assert [p[0] for p in packets] == [0x80, 0x00, 0xc0]
+    assert packets[0][5:7] == bytes.fromhex("3212")
+    assert packets[1][5:7] == bytes.fromhex("3012")
+    assert packets[1][15] & 1 == 0
+    assert breezer.state == "off"
+    assert breezer.in_temp == 7  # Only the reply to the write reports this value.
+    assert elapsed < 0.4
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("lose_confirmation", [False, True])
+async def test_lite_timeout_does_not_replay_or_accept_old_session_reply(monkeypatch, lose_confirmation):
+    breezer = TionLite(BLEDevice("AA:BB:CC:DD:EE:FF", "Tion", {}))
+    silent = AsyncMock(is_connected=True)
+    current = AsyncMock(is_connected=True)
+    monkeypatch.setattr(tion_module, "establish_connection", AsyncMock(side_effect=[silent, current]))
+
+    loop = asyncio.get_running_loop()
+
+    async def drop_reply(uuid, packet, response):
+        if lose_confirmation and packet[0] == 0x80:
+            send_lite_state(silent, True)
+
+    silent.write_gatt_char.side_effect = drop_reply
+    start = loop.time()
+    async with asyncio.timeout(5.8):
+        with pytest.raises(tion_module.TionException, match="Could not get breezer state"):
+            await breezer.set({"state": "off"})
+    assert loop.time() - start >= 4.99
+    expected = [0x80, 0x00, 0xc0] if lose_confirmation else [0x80]
+    assert [call.args[1][0] for call in silent.write_gatt_char.await_args_list] == expected
+    silent.disconnect.assert_awaited_once()
+
+    async def write(uuid, packet, response):
+        send_lite_state(silent, False)
+        loop.call_later(0.04, send_lite_state, current, True)
+
+    current.write_gatt_char.side_effect = write
+    assert (await breezer.get())["state"] == "on"
+    current.write_gatt_char.assert_awaited_once()
 
 
 def generator(_len: int) -> bytearray:
